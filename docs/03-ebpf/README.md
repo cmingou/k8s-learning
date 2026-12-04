@@ -161,7 +161,24 @@ eBPF 程式要「綁」到某個事件來源才能被觸發。常見掛載點:
 >
 > **tc 的現代附掛方式:tcx。** 傳統 tc BPF 程式要透過 netlink 掛在 `clsact` qdisc 上,多個程式共存時的執行順序與卸載時機不易管理。核心 **6.6** 引入的 **tcx**,提供以 `bpf_link` 為基礎的輕量多程式附掛機制:支援用 `BPF_F_BEFORE`/`BPF_F_AFTER` 明確指定執行順序、行程結束或 fd 關閉時自動卸載,不必再操作 qdisc。傳統 `tc`/`classifier`/`action` 附掛型態已被標示為過時,tcx 是目前建議的做法,Cilium 等專案已預設偵測核心支援後改用 tcx。詳見 [eBPF Docs:BPF_PROG_TYPE_SCHED_CLS](https://docs.ebpf.io/linux/program-type/BPF_PROG_TYPE_SCHED_CLS/)。
 
-> **動手練習 2**:畫出「一個封包從網卡到應用程式」的路徑,並標出 XDP 與 tc 分別攔截在哪一段。思考:為什麼 DDoS 防護要用 XDP 而不是 tc?(提示:越早丟棄惡意封包,浪費的 CPU 越少。)
+一個 ingress 封包從網卡進來到送進使用者空間應用程式,實際經過的階段(以及 XDP / tc 分別攔截在哪一段):
+
+```mermaid
+flowchart LR
+    A["封包抵達<br/>NIC"] -->|"DMA 寫入記憶體"| B{"XDP 掛載點<br/>(驅動層,尚無 sk_buff)"}
+    B -->|"XDP_DROP"| X1["丟棄<br/>(最低延遲)"]
+    B -->|"XDP_TX / XDP_REDIRECT"| X2["直接轉送<br/>(不進入主機網路堆疊)"]
+    B -->|"XDP_PASS"| C["核心配置 sk_buff<br/>(協定解析開始)"]
+    C --> D{"tc ingress 掛載點<br/>(clsact / tcx)"}
+    D -->|"TC_ACT_SHOT"| X3["丟棄"]
+    D -->|"TC_ACT_OK"| E["繼續走網路堆疊<br/>(路由 / netfilter / L4)"]
+    E --> F["socket 層<br/>(cgroup/sockops 掛載點)"]
+    F --> G["使用者空間應用程式<br/>(read()/recv())"]
+```
+
+> 此圖只畫 ingress 方向;egress(應用程式送出封包)則是反過來,封包離開 socket 後會先經過 tc egress 掛載點,再送交驅動層送出網卡(XDP 不支援 egress)。
+
+> **動手練習 2**:對照上圖,畫出「一個封包從網卡到應用程式」的路徑,並標出 XDP 與 tc 分別攔截在哪一段。思考:為什麼 DDoS 防護要用 XDP 而不是 tc?(提示:越早丟棄惡意封包,浪費的 CPU 越少。)
 
 ---
 

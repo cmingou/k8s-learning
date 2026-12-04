@@ -122,7 +122,7 @@ kubectl version --client
 eksctl create cluster \
   --name my-first-eks \           # 叢集名稱
   --region ap-northeast-1 \       # 東京區(離台灣近、延遲低)
-  --version 1.34 \                # K8s 版本(請以官方「目前標準支援版本」清單為準,見下方說明)
+  --version 1.37 \                # K8s 版本(請以官方「目前標準支援版本」清單為準,見下方說明)
   --nodegroup-name ng-default \   # 節點群組名稱
   --node-type t3.medium \         # 節點機型(練習用小一點,省錢)
   --nodes 2 \                     # 想要的節點數
@@ -130,7 +130,7 @@ eksctl create cluster \
   --managed                       # 使用 Managed Node Group(推薦)
 ```
 
-> **版本支援政策**:EKS 的每個 Kubernetes 小版本,從發布起有 **14 個月標準支援 (Standard Support)**,期滿後**自動**(到期當天生效,不需另外申請)轉為 **12 個月延伸支援 (Extended Support,需額外付費,費率同步從 $0.10/hr 調整為 $0.60/hr/叢集)**,總計 26 個月生命週期。目前(2026 年 10 月)標準支援版本為 `1.34`~`1.37`(EKS 與 EKS Distro 已於 [2026-10-13 公告支援 Kubernetes 1.37](https://aws.amazon.com/about-aws/whats-new/2026/10/amazon-eks-distro-kubernetes-version-1-37/);上游 Kubernetes v1.37〔代號 Garhwal〕於 [2026-08-26 GA](https://kubernetes.io/blog/2026/08/26/kubernetes-v1-37-release/),EKS 跟進約 7 週,符合過往新版本上架的慣例時程);`1.33` 已依官方 release calendar 排定的到期日 **2026-07-29 準時結束標準支援、進入延伸支援**(將持續到 2027-07-29)。建立新叢集前仍建議先用 `aws eks describe-cluster-versions` 查當下實際的標準支援清單,而不要照抄教材裡的版本號,這個區間會持續往上滾動。詳見官方〈[Understand the Kubernetes version lifecycle on EKS](https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html)〉。
+> **版本支援政策**:EKS 的每個 Kubernetes 小版本,從發布起有 **14 個月標準支援 (Standard Support)**,期滿後**自動**(到期當天生效,不需另外申請)轉為 **12 個月延伸支援 (Extended Support,需額外付費,費率同步從 $0.10/hr 調整為 $0.60/hr/叢集)**,總計 26 個月生命週期。截至 **2026 年 12 月**,標準支援版本為 `1.35`~`1.37`(EKS 與 EKS Distro 已於 [2026-10-13 公告支援 Kubernetes 1.37](https://aws.amazon.com/about-aws/whats-new/2026/10/amazon-eks-distro-kubernetes-version-1-37/);上游 Kubernetes v1.37〔代號 Garhwal〕於 [2026-08-26 GA](https://kubernetes.io/blog/2026/08/26/kubernetes-v1-37-release/),EKS 跟進約 7 週,符合過往新版本上架的慣例時程);`1.34` 已依官方 release calendar 排定的到期日 **2026-12-02 準時結束標準支援、進入延伸支援**(費率同步調整為 $0.60/hr/叢集,將持續到 2027-12-02),舊教材或範例裡殘留的 `--version 1.34` 若直接拿來建叢集,會立即落在延伸支援費率上,請留意;`1.33` 已於 **2026-07-29** 結束標準支援、進入延伸支援(將持續到 2027-07-29)。建立新叢集前仍建議先用 `aws eks describe-cluster-versions` 查當下實際的標準支援清單,而不要照抄教材裡的版本號,這個區間會持續往上滾動。詳見官方〈[Understand the Kubernetes version lifecycle on EKS](https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html)〉。
 
 > 這個指令通常要跑 **15~20 分鐘**(它在背後用 CloudFormation 建一堆資源)。完成後 eksctl 會自動幫你寫好 `~/.kube/config`。
 
@@ -144,7 +144,7 @@ kind: ClusterConfig
 metadata:
   name: my-first-eks
   region: ap-northeast-1
-  version: "1.34"   # 建立前請查當下標準支援版本清單(見上方說明)
+  version: "1.37"   # 建立前請查當下標準支援版本清單(見上方說明)
 
 # 啟用 OIDC(IRSA 一定需要,後面第 3 章會用到)
 iam:
@@ -191,7 +191,7 @@ module "eks" {
   version = "~> 21.0"
 
   name               = "my-first-eks"
-  kubernetes_version = "1.34"   # 建立前請查當下標準支援版本清單
+  kubernetes_version = "1.37"   # 建立前請查當下標準支援版本清單
 
   vpc_id     = module.vpc.vpc_id                 # 來自 vpc module
   subnet_ids = module.vpc.private_subnets
@@ -839,7 +839,7 @@ flowchart LR
 eksctl create cluster \
   --name my-auto-eks \
   --region ap-northeast-1 \
-  --version 1.34 \                # K8s 版本(請以官方「目前標準支援版本」清單為準,見 2.2 節說明)
+  --version 1.37 \                # K8s 版本(請以官方「目前標準支援版本」清單為準,見 2.2 節說明)
   --enable-auto-mode
 ```
 
@@ -853,7 +853,7 @@ kind: ClusterConfig
 metadata:
   name: my-auto-eks
   region: ap-northeast-1
-  version: "1.34"   # 建立前請查當下標準支援版本清單(見 2.2 節說明)
+  version: "1.37"   # 建立前請查當下標準支援版本清單(見 2.2 節說明)
 
 autoModeConfig:
   enabled: true
@@ -1035,7 +1035,7 @@ eksctl create addon --name amazon-cloudwatch-observability --cluster my-first-ek
 
 EKS 升級分兩步,**順序很重要**(詳見官方〈[Update existing cluster to new Kubernetes version](https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html)〉):
 
-1. **先升 Control Plane**:`eksctl upgrade cluster --name ... --version <目標版本> --approve`(**一次只能升一個小版本**,例如 1.34 → 1.35,不能跳版)。
+1. **先升 Control Plane**:`eksctl upgrade cluster --name ... --version <目標版本> --approve`(**一次只能升一個小版本**,例如 1.36 → 1.37,不能跳版)。
 2. **再升 Node Group / 外掛**:讓節點的 kubelet 版本追上,並升級 VPC CNI、CoreDNS、kube-proxy 等 Addon。
 
 > **新功能(2026 年 7 月起):版本降版 (Version Rollback)**。EKS 現已支援把控制平面**降回上一個小版本**,不再像過去那樣「降版只能重建叢集」([AWS 公告](https://aws.amazon.com/about-aws/whats-new/2026/07/amazon-eks-version-rollback/)、[官方文件](https://docs.aws.amazon.com/eks/latest/userguide/rollback-cluster.html))。
@@ -1047,10 +1047,10 @@ EKS 升級分兩步,**順序很重要**(詳見官方〈[Update existing cluster 
 
 ```bash
 # 升級控制平面(一次升一個 minor 版本;版本號請以官方目前標準支援清單為準)
-eksctl upgrade cluster --name my-first-eks --version 1.34 --approve
+eksctl upgrade cluster --name my-first-eks --version 1.37 --approve
 
 # 升級託管節點群組(會以滾動方式替換節點)
-eksctl upgrade nodegroup --cluster my-first-eks --name ng-default --kubernetes-version 1.34
+eksctl upgrade nodegroup --cluster my-first-eks --name ng-default --kubernetes-version 1.37
 
 # 升級核心 Addon
 eksctl update addon --name vpc-cni --cluster my-first-eks
