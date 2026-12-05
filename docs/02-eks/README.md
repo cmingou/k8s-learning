@@ -41,7 +41,7 @@
 
 > 重點觀念:**EKS 不是「全託管」,是「控制平面託管」。** 資料平面 (Data Plane,也就是節點與應用) 大部分還是你的責任。
 
-> **補充:控制平面也能「按容量訂閱」——EKS Provisioned Control Plane**。標準 EKS 控制平面的擴縮是全自動、對使用者不可見的;但對超大規模叢集(數千節點的 AI/ML 訓練、HPC),AWS 另外提供 **Provisioned Control Plane**,讓你**明確選擇**控制平面的容量等級(scaling tier),換取更高、更可預期的 API Server 處理能力與 SLA——例如 2026-03 推出的 **8XL tier**(API Server 請求處理量是次一級 4XL 的兩倍)搭配 **99.99% SLA**(標準控制平面為 99.95%),以及 2026-07 進一步把 HPA 同步併發度提升到預設值的最多 40 倍。此功能需 Kubernetes **1.29 以上**,屬於「一般用不到,但大規模場景值得知道」的選配加固。詳見 AWS 官方〈[Amazon EKS Provisioned Control Plane](https://docs.aws.amazon.com/eks/latest/userguide/eks-provisioned-control-plane.html)〉與 what's new 公告([SLA/8XL,2026-03](https://aws.amazon.com/about-aws/whats-new/2026/03/amazon-eks-announces-sla-8xl-scaling-tier)、[HPA 加速,2026-07](https://aws.amazon.com/about-aws/whats-new/2026/07/amazon-eks-provisioned-control/))。2026-11-12 另有一則公告:**4XL / 8XL tier 的 etcd 資料庫容量**已從 16 GB 提升到 **24 GB**(須叢集為 4XL 或 8XL tier、Kubernetes **1.34 以上**;既有符合條件的叢集會自動套用,不需任何操作)。**注意適用範圍**:此公告目前僅確認發佈於 AWS 中國區 what's new 頁面,文中明確標示適用區域為「[Amazon Web Services 中國(北京)區域(由光環新網運營)與中國(寧夏)區域(由西雲數據運營)](https://www.amazonaws.cn/en/new/2026/amazon-eks-provisioned-control-plane-24-gb-etcd-database/)」;本次複查時 `aws.amazon.com`/`docs.aws.amazon.com` 的全球版公告頁與使用者指南皆無法連線核實,故**全球(commercial)分區是否已同步此容量上限尚待後續複查確認**,暫不假設兩個分區行為一致。
+> **補充:控制平面也能「按容量訂閱」——EKS Provisioned Control Plane**。標準 EKS 控制平面的擴縮是全自動、對使用者不可見的;但對超大規模叢集(數千節點的 AI/ML 訓練、HPC),AWS 另外提供 **Provisioned Control Plane**,讓你**明確選擇**控制平面的容量等級(scaling tier),換取更高、更可預期的 API Server 處理能力與 SLA——例如 2026-03 推出的 **8XL tier**(API Server 請求處理量是次一級 4XL 的兩倍)搭配 **99.99% SLA**(標準控制平面為 99.95%),以及 2026-07 進一步把 HPA 同步併發度提升到預設值的最多 40 倍。此功能需 Kubernetes **1.29 以上**,屬於「一般用不到,但大規模場景值得知道」的選配加固。詳見 AWS 官方〈[Amazon EKS Provisioned Control Plane](https://docs.aws.amazon.com/eks/latest/userguide/eks-provisioned-control-plane.html)〉與 what's new 公告([SLA/8XL,2026-03](https://aws.amazon.com/about-aws/whats-new/2026/03/amazon-eks-announces-sla-8xl-scaling-tier)、[HPA 加速,2026-07](https://aws.amazon.com/about-aws/whats-new/2026/07/amazon-eks-provisioned-control/))。2026-11-12 另有一則公告:**4XL / 8XL tier 的 etcd 資料庫容量**已從 16 GB 提升到 **24 GB**(須叢集為 4XL 或 8XL tier、Kubernetes **1.34 以上**;既有符合條件的叢集會自動套用,不需任何操作)。**適用範圍(2026-12 複查已確認)**:此變更最早是在 AWS 中國區 what's new 頁面看到公告,但本次複查已可直接連線 `docs.aws.amazon.com` 核對官方使用者指南的全球版頁面——〈[Amazon EKS Provisioned Control Plane](https://docs.aws.amazon.com/eks/latest/userguide/eks-provisioned-control-plane.html)〉的「Control Plane Scaling Tiers」表格明確列出:**EKS v1.34 及以後版本**,4XL/8XL tier 的 Cluster database size 為 **24 GB**(v1.30~v1.33 則全部 tier 皆為 16 GB);文件並同時聲明「EKS Provisioned Control Plane 已在**所有** AWS commercial、GovCloud 與中國區域提供支援」。因此**全球(commercial)分區與中國分區行為一致**,24 GB 容量上限並非中國區專屬,先前複查留下的疑慮已排除。
 
 > **補充:2026-08 新功能——進階控制平面設定 (Advanced Kubernetes control plane configuration)**。不同於上面 Provisioned Control Plane「調容量等級」,這是讓你**直接調整 API Server / Scheduler / Controller Manager 的行為參數**,例如把排程器的節點資源適配策略 (node resource fit strategy) 設成 **`MostAllocated`**(優先把 Pod 塞進已經較滿的節點以提高密度、減少節點數;預設的 `LeastAllocated` 則是盡量把負載打散、保留每個節點的餘裕)、調整 HPA 對負載變化的反應速度(`horizontalPodAutoscalerSyncPeriod`,例如把預設 15s 縮短為 10s;**但這項參數需搭配上述的 Provisioned Control Plane 才能設定,屬另外計費**)、設定 event 保留時間等。需 **Kubernetes 1.31 以上**,可透過既有的 `CreateCluster`/`UpdateClusterConfig` API 設定(Console/AWS CLI/CloudFormation/CDK/**eksctl** 已於推出時支援,ACK、Terraform 官方表示後續跟進),此功能本身**不額外收費**(但如上所述,`horizontalPodAutoscalerSyncPeriod` 等需要 Provisioned Control Plane 的參數,仍會依該分層按小時計費)。詳見 AWS 官方〈[Advanced Kubernetes control plane configuration](https://docs.aws.amazon.com/eks/latest/userguide/control-plane-configuration.html)〉與 [what's new 公告(2026-08)](https://aws.amazon.com/about-aws/whats-new/2026/08/amazon-eks-control-plane-configuration-parameters/)。
 
@@ -989,19 +989,19 @@ settings.enableDRA                      # 總開關
 
 ### 7.8 Auto Mode 新能力:Pod 資源重新調整大小 (Resource Optimization,2026-11 Preview 新功能)
 
-> **來源**:AWS 官方公告〈[Amazon EKS Auto Mode now rightsizes Pods to reduce compute costs (Preview)](https://aws.amazon.com/about-aws/whats-new/2026/11/eks-auto-mode-pod-rightsizing-preview/)〉、官方文件〈[Rightsize workloads with resource optimization](https://docs.aws.amazon.com/eks/latest/userguide/auto-resource-optimization.html)〉
->
-> **方法論註記**:本次複查所在的執行環境網路政策未允許直接連線 `aws.amazon.com` / `docs.aws.amazon.com`(DNS 無法解析),故以上兩個官方連結本身雖真實存在,細節(發布時間、支援區域、API 物件與模式名稱等)是透過搜尋引擎彙整多個獨立第三方鏡像/報導(彼此交叉比對結果一致)驗證,而非直接讀取官方頁面全文。建議後續若此環境開通上述網域存取權限,應重新直接核對官方頁面以提高確定性。
+> **來源**:AWS 官方公告〈[Amazon EKS Auto Mode now rightsizes Pods to reduce compute costs (Preview)](https://aws.amazon.com/about-aws/whats-new/2026/11/eks-auto-mode-pod-rightsizing-preview/)〉、官方文件〈[Rightsize workloads with resource optimization](https://docs.aws.amazon.com/eks/latest/userguide/auto-resource-optimization.html)〉(本次複查已可直接連線核對全文)
 
-**EKS Auto Mode**(見 7.3 節)在 2026 年 11 月新增**資源優化 (Resource Optimization)** 功能,目前為 **Preview** 階段:它會依據 Pod 實際觀測到的用量,動態調整執行中 Pod 的 **CPU / 記憶體 requests**,目的是讓 Auto Mode 的自動 bin-packing 能用更少、更小的 EC2 執行個體跑相同工作負載,藉此降低運算成本——與本章 9.1 節「成本控制」的主題直接相關。
+**EKS Auto Mode**(見 7.3 節)在 2026 年 11 月新增**資源優化 (Resource Optimization)** 功能,目前為 **Preview** 階段:它會依據每個容器實際觀測到的用量,產生 CPU / 記憶體 **requests** 的調整建議,目的是讓 Auto Mode 的自動 bin-packing 能用更少、更小的 EC2 執行個體跑相同工作負載,藉此降低運算成本——與本章 9.1 節「成本控制」的主題直接相關。
 
-- **需求**:僅限 **EKS Auto Mode** 叢集,且 Kubernetes 版本需為 **1.36 以上**。
-- **設定方式**:透過宣告式的 `ClusterResourceOptimizationPolicy` 物件啟用,提供兩種模式:
-  - **`Recommend`**:僅產生調整建議,不實際更動 Pod。
-  - **`Apply`**:實際**就地調整**執行中 Pod 的資源 requests。
-- **Preview 階段限制**:官方文件註明功能仍可能變動;僅支援 **`Balanced`** 一種最佳化 profile;**沒有自動回滾機制**——若要讓 Pod 的 requests 退回範本原值,需手動重新啟動該工作負載;EKS 主控台尚無對應的資源優化頁面。
+- **需求**:僅限 **EKS Auto Mode** 叢集,且 Kubernetes 版本需為 **1.36 以上**(既有叢集也可直接使用,不需更新叢集或呼叫任何 EKS API)。
+- **適用範圍**:僅支援 **Deployment** 與 **StatefulSet**;不調整 GPU 或 ephemeral storage,也不會改變副本數 (replica count);不會管理 `kube-system`、`kube-public`、`kube-node-lease` 命名空間裡的工作負載。
+- **設定方式**:透過宣告式的 `ClusterResourceOptimizationPolicy` 物件選定要管理的 namespace/工作負載,並為其設定模式(未指定時預設為 `Recommend`):
+  - **`Recommend`**(預設):僅收集用量並產生建議,不更動任何 Pod。
+  - **`Apply`**:透過 Kubernetes 的 Pod **`resize` 子資源**,**原地(in place)**調整執行中 Pod 的資源 requests,不會重建 Pod、也**不會改動** Deployment/StatefulSet 的 Pod template——所以 Argo CD、Flux 等 GitOps 工具不會偵測到 drift。擴縮、節點整併或滾動更新時新建立的 Pod,會直接以建議值啟動(而非 Pod template 裡寫的原始值)。
+- **建議如何產生**:Preview 階段僅提供一種最佳化 profile **`Balanced`**——CPU 的 request 會調整到讓觀測用量的 95th percentile 落在約 **87%**;記憶體則落在約 **70%**(記憶體留更多餘裕,因為容器 OOM 會被直接終止,CPU 不足則只是被限流)。建議值會被限制在「Pod 內最小宣告 request 的一半」到「最大宣告 limit 的兩倍」這個區間內;容器若沒宣告 limit 則無上限。每個容器需要約 **12 小時**的用量歷史才會產生第一次建議,之前仍沿用 Pod template 裡宣告的原始值。
+- **Preview 階段限制**:功能仍可能變動;**沒有自動回滾機制**——套用後的建議值若造成問題,需手動將該工作負載退回 `Recommend` 模式或 opt-out,且已套用的 requests 不會自動復原,須手動 `kubectl rollout restart` 才能讓 Pod 退回 Pod template 原值;Preview 階段不提供成本/節省金額估算,需自行用 Cost Explorer 等工具評估;EKS 主控台尚無對應的資源優化頁面(Kubernetes 資源檢視器僅能以唯讀方式顯示 `ClusterResourceOptimizationPolicy`/`ResourceOptimization` 物件)。
 - **計費**:功能本身**不另外收費**。
-- 可用區域有限(僅在部分 AWS 區域提供),上線前請以官方文件為準核對當前支援的區域清單。
+- **可用區域(Preview 階段,2026-12 複查確認)**:僅美國東部(北維吉尼亞、俄亥俄)、美國西部(奧勒岡)、歐洲(法蘭克福、愛爾蘭)、亞太(首爾、東京)七個區域,尚未擴大到其他區域(包含尚未支援亞太〔東京〕以外的多數亞太區域),上線前請以[官方文件](https://docs.aws.amazon.com/eks/latest/userguide/auto-resource-optimization.html)為準核對當前支援的區域清單。
 
 與 7.6 節的 `advancedCompute`、7.7 節的 DRA 支援一樣,這是 **EKS Auto Mode** 持續補強「代管節省心力」與「使用者可調性/成本效益」兩端平衡的又一例子——值得在下一輪複查時追蹤其是否轉為正式 GA 功能、支援區域是否擴大。
 

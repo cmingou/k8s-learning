@@ -133,6 +133,15 @@ eBPF 程式本身是**無狀態、短命**的——每次事件觸發、跑完�
 4. **只用允許的輔助函式**:依程式類型限制可呼叫的 helper,且若 helper 被標記為 `gpl_only`,程式的 `LICENSE` 必須宣告為 GPL 相容授權,否則載入會被拒絕([核心文件:BPF licensing](https://docs.kernel.org/bpf/bpf_licensing.html))。
 5. **指令數量與複雜度受限**:避免拖垮核心。核心 **5.2** 之前硬上限是 **4096 條指令**且複雜度上限 128K;5.2 之後的變更**只放寬了特權 (root) 程式**——複雜度上限改為單純的 `BPF_COMPLEXITY_LIMIT_INSNS`,約 **100 萬條指令**等級,此時純粹看驗證器能否在合理時間內窮舉完所有路徑。但**非特權程式的 4096 條指令上限至今仍然存在**,並未被移除(見 [Linux 核心文件:BPF Design Q&A](https://docs.kernel.org/bpf/bpf_design_QA.html) 中「BPF_MAXINSNS (4096)... the maximum number of instructions that the unprivileged bpf program can have」;變更歷史見 [Linux 核心 commit:bpf: increase complexity limit and maximum program size](https://github.com/torvalds/linux/commit/c04c0d2b968ac45d6ef020316808ef6c82325a82))。
 
+**驗證器實際上怎麼「窮舉」所有路徑?** 上面說驗證器會「窮舉所有可能的執行路徑」,但它並不是真的把每一種暫存器數值組合都模擬一遍(那樣複雜度會爆炸)。依[核心官方文件 eBPF Verifier](https://docs.kernel.org/bpf/verifier.html)的說明,驗證器分兩階段運作:
+
+1. 第一遍先做 DAG 檢查,確認控制流程圖沒有迴圈(或迴圈有界)、沒有無法抵達的指令。
+2. 第二遍從第一條指令開始,沿著每個分支**模擬 (simulate)** 執行,同步追蹤每個暫存器與堆疊欄位的狀態;但它用了關鍵的加速技巧——**狀態修剪 (State Pruning)**:每遇到一個分支點,就把「目前狀態」拿去跟「這個指令位置先前已經驗證過、判定為安全的狀態」比較(由 `regsafe()` 檢查暫存器、`states_equal()` 檢查包含堆疊與溢出暫存器的完整狀態);只要先前的狀態**涵蓋 (cover)** 目前狀態,這個分支就被判定安全而「修剪」掉,不必重新模擬下去。這正是「窮舉所有路徑」在實務上可行的原因。
+
+   驗證器還會做**存活度分析 (Liveness Tracking)**:追蹤哪些暫存器/堆疊欄位會在後續路徑被實際讀取——沒被讀到的值即使數值不同也視為等價,讓更多狀態能被判定為「涵蓋」,進一步加速修剪。
+
+   對每個暫存器,驗證器會記錄它的**型別**(`NOT_INIT`、`SCALAR_VALUE`,或 `PTR_TO_CTX`、`PTR_TO_PACKET` 等指標型別),對純量值同時追蹤**無號與有號的最小/最大邊界**,以及一個 **tnum**(用一組「已知/未知位元」遮罩追蹤數值中哪些位元確定為 0、確定為 1、或未知)。每經過一次條件分支(例如 `if (x > 8)`),這些邊界就會在對應分支裡被收斂——這正是第 6.1 節 CVE 列表裡 CVE-2026-31413、CVE-2026-43030、CVE-2026-43009、CVE-2026-45933 等條目反覆出現「驗證器邊界/狀態追蹤出錯」的真正機制:只要上述任何一道推導或同步邏輯寫錯,驗證器就可能誤判一段實際不安全的記憶體存取為安全。
+
 > 心法:**驗證器不是你的敵人,是你的安全帶。** 初學時被它擋下會很挫折,但它擋下的每一個錯誤,在傳統核心模組裡都可能是一次 Kernel Panic。
 >
 > **但安全帶也會有瑕疵**:驗證器本身是複雜的靜態分析程式碼,一樣可能出錯。例如 **CVE-2026-31413** 就是驗證器對 `BPF_OR` 常數運算元的純量分析錯誤(`maybe_fork_scalars()` 誤用了 `BPF_AND` 的推導邏輯),導致驗證器認定的值與執行期實際值不一致,可被利用做越界的 map 存取(CVSS 7.8;[CVE 官方記錄(NVD)](https://nvd.nist.gov/vuln/detail/CVE-2026-31413)、[核心修補 commit](https://git.kernel.org/stable/c/342aa1ee995ef5bbf876096dc3a5e51218d76fa4))。這類問題通常需要載入非特權 eBPF 程式的能力才能觸發,也是許多 K8s 節點預設**停用非特權 BPF**(`kernel.unprivileged_bpf_disabled=1`,見 [核心文件:BPF Design Q&A](https://docs.kernel.org/bpf/bpf_design_QA.html))或限制 `CAP_BPF` 授予對象的原因。
