@@ -372,6 +372,18 @@ flowchart LR
 >
 > **版本補充:核心元件對外暴露的指標,v1.37 起支援 Native Histograms(Beta,預設啟用)**。上面提到 Prometheus 抓取的是**傳統 (classic) histogram**:預先固定幾個桶 (bucket) 邊界(例如 `0.1s`、`0.5s`、`1s`…),每個桶各自是一條獨立時間序列——桶數愈多、精細度愈高,但時間序列數量 (cardinality) 也跟著暴增,精細度與儲存成本互相拉扯,桶邊界沒抓對時(例如 1µs 與 4ms 的延遲被歸進同一桶)甚至會失去區分度。**[Native Histograms](https://kubernetes.io/docs/reference/instrumentation/native-histograms/)**([KEP-5808](https://github.com/kubernetes/enhancements/tree/master/keps/sig-instrumentation/5808-native-histogram-support))改用 Prometheus 較新的原生型別:同一個 histogram 只用**一條**時間序列、以指數桶邊界動態表示分布,不必事先決定桶數,官方 KEP 估計可讓同一個 histogram 的時間序列數量減少約 10 倍(≈90%),同時保留比固定桶更細的分布精度。此功能已於 **Kubernetes v1.37 晉升 Beta**,`NativeHistograms` 功能閘門在 **kube-apiserver、kube-scheduler、kubelet、kube-controller-manager、kube-proxy** 這些核心元件上**預設啟用**,且採**雙重輸出 (dual exposition)**:舊有的固定桶指標(`_bucket`/`_count`/`_sum`)仍不受影響、持續提供,native histogram 資料只在用戶端以 Protobuf 格式請求時才會一併附上,既有 Grafana 儀表板與告警規則不會因此中斷。要抓取並存下 native histogram 資料,scrape 端至少需要 **Prometheus 2.40**(實驗性支援),建議用 **3.0 以上**版本以取得穩定支援與可對個別 scrape job 設定 `scrape_native_histograms: true`;要停用可對個別元件下 `--feature-gates=NativeHistograms=false`(需重啟該元件)。這與上面 metrics.k8s.io 晉升 Stable 是不同的兩件事:metrics.k8s.io 服務的是 HPA/`kubectl top` 這種即時資源用量查詢,Native Histograms 影響的是**元件自身**對外暴露、給 Prometheus 抓取的效能/延遲分布指標(例如 API Server 的請求延遲分布)。詳見官方部落格〈[Kubernetes v1.37: Native Histograms Graduates to Beta](https://kubernetes.io/blog/2026/09/11/kubernetes-v1-37-native-histograms-beta/)〉與 [Native Histogram Support for Kubernetes Metrics 官方文件](https://kubernetes.io/docs/reference/instrumentation/native-histograms/)。
 
+> **PSI:比用量更早的過載訊號**。上表 metrics-server 只回報 CPU/記憶體**用了多少**,但「用量不高、延遲卻飆高」是排錯中常見的落差——原因常是行程在**排隊等資源**,而不是真的把資源用滿。Linux 核心的 **PSI (Pressure Stall Information,00-prerequisites 的 [namespaces-cgroups 筆記](../00-prerequisites/01-linux-basics/04-namespaces-cgroups.md) 第 4.3 節已介紹原始 cgroup 檔案格式)** 正是為此設計,Kubernetes 透過 **`KubeletPSI`** 功能閘門把它接進 kubelet(**v1.33** alpha 引入、**v1.36 起 GA 並鎖定為 `true`**,無法再關閉),同時在**節點、Pod、容器**三個層級彙整 `cpu`/`memory`/`io` 三種資源各自的 `some`(至少一個行程卡住)/`full`(所有行程同時卡住)兩種狀態,以及 `avg10`/`avg60`/`avg300`(10 秒/60 秒/5 分鐘滾動平均卡住時間百分比)/`total`(累計卡住微秒數)四個欄位:
+> ```bash
+> # Summary API:查單一容器的 PSI
+> kubectl get --raw "/api/v1/nodes/<node-name>/proxy/stats/summary" \
+>   | jq '.pods[].containers[] | select(.name=="<CONTAINER_NAME>") | {name, cpu: .cpu.psi, memory: .memory.psi, io: .io.psi}'
+>
+> # Prometheus/cAdvisor 端點:抓取同一份資料(可直接寫 PromQL 告警規則)
+> kubectl get --raw "/api/v1/nodes/<node-name>/proxy/metrics/cadvisor" \
+>   | grep 'container_pressure_cpu_waiting_seconds_total{container="<CONTAINER_NAME>"'
+> ```
+> 官方 2026-12-01 的實戰文章舉了一個典型案例:三個 `kubectl top` 看起來 CPU 用量相近的 Pod,實際 **CPU pressure(`avg10`)分別是 69%、99.73%、99.79%**——用量相近完全掩蓋了「第二、三個 Pod 幾乎所有時間都在排隊等 CPU」的事實,只看 `kubectl top` 完全看不出這個差異。判讀技巧:`avg10` 高但 `avg60`/`avg300` 低代表剛發生的短暫尖峰;三者都高才是持續性瓶頸;I/O pressure 高但 memory pressure 低,代表卡在磁碟/網路吞吐量而非記憶體不足。**環境需求**:節點核心需 **4.20 以上**且編譯時開啟 `CONFIG_PSI=y`(多數發行版預設開啟,但需用 cgroup v2),部分設定需在開機參數加 `psi=1`。詳見官方〈[Understand Pressure Stall Information (PSI) Metrics](https://kubernetes.io/docs/reference/instrumentation/understand-psi-metrics/)〉、〈[Kubernetes v1.36: PSI Metrics for Kubernetes Graduates to GA](https://kubernetes.io/blog/2026/05/12/kubernetes-v1-36-psi-metrics-ga/)〉與實戰案例〈[Beyond CPU Utilization: Using PSI to Diagnose Kubernetes Resource Contention](https://kubernetes.io/blog/2026/12/01/using-psi-to-diagnose-kubernetes-resource-contention/)〉(2026-12-01 發布)。
+
 ### 5.2 日誌 (Logs):從 stdout 到集中式收集
 
 回想 Linux 章的觀念:程式把訊息寫到**標準輸出 (stdout)** 與**標準錯誤 (stderr)**。K8s 的日誌哲學就建立在這上面:
@@ -479,6 +491,7 @@ kubectl events --for pod/my-pod --watch          # 新版指令:即時盯著某�
 - [ ] 能照故障決策樹分流定位 Pending / ImagePullBackOff / CrashLoopBackOff / OOMKilled / 連不到
 - [ ] 能說明可觀測性三本柱(指標 / 日誌 / 追蹤)各自回答什麼問題
 - [ ] 能區分 metrics-server 與 Prometheus + Grafana 的定位差異
+- [ ] 知道 PSI(Pressure Stall Information)能揭露「用量不高但延遲飆高」的排隊等待現象,`KubeletPSI` 已於 v1.36 GA,會從 Summary API 或 `/metrics/cadvisor` 讀取節點/Pod/容器層級的 `some`/`full` × `avg10`/`avg60`/`avg300`/`total` 數據
 - [ ] 理解容器日誌「印到 stdout → 節點 → DaemonSet 收集器 → 集中儲存」的流動與解耦理念
 - [ ] 知道 OpenTelemetry / Jaeger 解決跨服務追蹤,且需應用配合
 - [ ] 理解 Kubernetes 事件的角色、只保留約 1 小時、預設不照時間排序

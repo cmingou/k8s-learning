@@ -443,6 +443,8 @@ sequenceDiagram
 
 > **官方建議**:AWS 官方文件明確指出「[只要可行,建議優先用 EKS Pod Identity 授權 Pod 存取 AWS 資源](https://docs.aws.amazon.com/eks/latest/userguide/service-accounts.html#service-accounts-iam-compare)」。但要注意 **Fargate 與 Windows 節點目前不支援 Pod Identity**,這些情境仍須使用 IRSA;混用兩者(例如 EC2 節點用 Pod Identity、Fargate 用 IRSA)在同一叢集內是完全支援的做法。新專案建議:EC2 節點優先用 Pod Identity,Fargate 或既有舊叢集才繼續用 IRSA。
 
+> **補充:2026-12 新功能(Preview)——IAM Agent and workload identity**。這是建立在既有 Pod Identity **之上**的加值層,不是另一套取代機制:把一個 Pod Identity association 標記為啟用 Agent and workload identity 後,EKS Pod Identity Agent 原本就會發的憑證,會多帶上從「Region + 叢集 + namespace + ServiceAccount」(預設模板,若自訂路徑可細到每個 Pod)組成的 **SPIFFE 身分識別碼**(格式如 `spiffe://<domain>/<region>/eks/<cluster>/ns/<namespace>/sa/<service-account>`),應用程式不需改程式碼;另外也可透過本機 socket(`/var/run/secrets/pods.eks.amazonaws.com/workloadidentity/agent.sock`,相容 SPIFFE Workload API,同時也服務 Envoy SDS)另外取得 **JWT-SVID**/**X.509-SVID**,供 service mesh(如 Istio sidecar 模式)或其他服務間驗證場景使用。這解決的是「叢集內所有 Pod 共用同一顆 IAM 角色時,CloudTrail 無法區分是哪個 Pod 做的、也無法只撤銷其中一個」的稽核與最小權限盲點,對外部開發此功能的直接動機正是 AI agent workload(模型可能執行任意程式碼、需要逐一歸責與可單獨撤銷)。**前提需求**:`eks-pod-identity-agent` 外掛須為 **v1.5.0-eksbuild.3 以上**(Auto Mode 內建此外掛,但節點需使用 **2026-11-18 以後發布的 Auto Mode AMI** 才支援);需另外建立 IAM Workload Identity Provider 與 Template,並在 `CreatePodIdentityAssociation`/`UpdatePodIdentityAssociation` 的 `workloadIdentityConfig` 參數指定 `templateArn`/`providerArn`,既有角色信任政策不需修改。詳見官方〈[Give each workload its own identity on Amazon EKS](https://docs.aws.amazon.com/IAM/latest/UserGuide/workload-identity-eks.html)〉。**狀態提醒**:此功能目前為 **Preview**,官方文件明確標示「可能變動」,正式 GA 前不建議用於生產環境關鍵路徑。
+
 ### 動手練習 3
 
 1. 為叢集啟用 OIDC,並用 `eksctl create iamserviceaccount` 建一個有 S3 唯讀權限的 SA。
@@ -784,6 +786,8 @@ spec:
 > 該怎麼選?AWS 官方[最佳實踐指南](https://docs.aws.amazon.com/eks/latest/best-practices/karpenter.html)給的是「依工作負載特性」而非一律建議 Karpenter:負載忽高忽低、機型需求多樣就選 Karpenter;負載穩定單純,Node Group + CA 一樣夠用且更省心。
 >
 > **升級注意(Karpenter v1.15.3,2026-11-20 發布)**:Karpenter 現在會**忽略** `EC2NodeClass` 的 `amiSelectorTerms`/`subnetSelectorTerms`/`securityGroupSelectorTerms` 等 selector term 裡,`tags` 為空 map、或 `name`/`ssmParameter` 為空字串的設定項——升級前請先清掉這類空值設定;若一個 `EC2NodeClass` 底下**所有** selector term 都是空的,它會變成 `NotReady`(已佈建的既有節點不受影響、不會被自動替換)。詳見 [Karpenter v1.15.3 Release Notes](https://github.com/aws/karpenter-provider-aws/releases/tag/v1.15.3)(標記為 Action Required)。
+>
+> **後續更新(Karpenter v1.15.4,2026-12-07 複查發現已發布)**:Karpenter 現在**只會從自己建立的 EC2 launch template 啟動節點**([PR #10023](https://github.com/aws/karpenter-provider-aws/pull/10023))——先前版本可能重用既有、非 controller 自己建立的 launch template;修補後每次建立節點改用自建、帶隨機後綴命名的 template(以 template ID + 固定版本號參照),並清理離開快取或未被追蹤的既有 Karpenter template。不需要額外 IAM 權限,代價是 controller 重啟或升級後 template 會被重新建立。發行頁面未標示為 CVE 或正式資安公告,但此修補收斂了「可能啟動自非 controller 管理 template」的攻擊面,屬於防禦性加固。詳見 [Karpenter v1.15.4 Release Notes](https://github.com/aws/karpenter-provider-aws/releases/tag/v1.15.4)。
 
 ### 7.3 EKS Auto Mode:讓 AWS 管理整個資料平面
 
@@ -1186,6 +1190,7 @@ aws ec2 describe-addresses            # 確認沒有閒置的 Elastic IP
 - [ ] 我知道為什麼不該把 AWS Access Key 塞進 Pod。
 - [ ] 我了解 Access Entries 比 aws-auth ConfigMap 安全在哪裡。
 - [ ] 我了解 Pod Identity 與 IRSA 的差異(是否需要 OIDC),也知道目前官方建議新工作負載優先用 Pod Identity,但 Fargate/Windows 節點仍須用 IRSA。
+- [ ] 我知道 2026-12 推出的 IAM Agent and workload identity(Preview)是建立在 Pod Identity 之上的加值層,能讓每個 Pod 多帶一個 SPIFFE 身分識別碼(供 CloudTrail 逐 Pod 歸責、逐 Pod 撤銷),也能取得 JWT-SVID/X.509-SVID 供 service mesh 使用,需 `eks-pod-identity-agent` v1.5.0-eksbuild.3 以上(見 3.3 節)。
 
 **網路**
 - [ ] 我能解釋 VPC CNI 讓 Pod 直接拿 VPC IP 的原理與好處。

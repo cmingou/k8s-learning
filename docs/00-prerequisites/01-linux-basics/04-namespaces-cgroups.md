@@ -302,7 +302,16 @@ cat $CG/pids.current      # 目前開了幾個行程
 
 > 🔑 **`cpu.stat` 的 `nr_throttled` 是排查「服務變慢、但主機 CPU 明明沒滿」的神器**:一個容器只要設了 `cpu.max`,即使主機很閒,它一旦在該週期內用超過配額,就會被**節流 (throttling)** 強制暫停到下個週期,表現成延遲飆高。看到 `nr_throttled` / `throttled_usec` 一直漲,就知道該調高 CPU limit 了。
 
-> 💡 **壓力指標 (PSI)**:每個 cgroup 還有 `cpu.pressure`、`memory.pressure`、`io.pressure`,顯示「因資源不足而**卡住等待**的時間比例」,比單看用量更早發出過載預警。
+> 💡 **壓力指標 (PSI, Pressure Stall Information)**:每個 cgroup v2 還有 `cpu.pressure`、`memory.pressure`、`io.pressure` 三個檔案,顯示「因資源不足而**卡住等待**的時間比例」,比單看 CPU/記憶體用量更早發出過載預警——這是 Linux 核心自 **4.20** 起提供的機制(需核心編譯時開啟 `CONFIG_PSI=y`,部分發行版預設關閉、需在開機參數加 `psi=1` 才會啟用),格式如下:
+> ```bash
+> cat $CG/cpu.pressure
+> # some avg10=0.00 avg60=0.00 avg300=0.00 total=0
+> # full avg10=0.00 avg60=0.00 avg300=0.00 total=0
+> ```
+> - **`some` vs `full`**:`some` 代表「至少有一個」non-idle 行程正在等待該資源(較早期的警訊);`full` 代表「所有」non-idle 行程**同時**都卡住、完全無法推進(更嚴重的資源短缺)。CPU 沒有 `full` 這一行(邏輯上不可能所有行程同時等 CPU 又同時沒行程在跑),只有 memory/io 才有。
+> - **`avg10`/`avg60`/`avg300`**:過去 10 秒/60 秒/300 秒的**滾動平均卡住時間百分比**;`total` 則是累計卡住時間(微秒),適合抓「平均值被稀釈掉」的短暫延遲尖峰。`avg10` 高但 `avg300` 低,代表剛發生短暫尖峰;三者都高才代表長期、持續性的資源瓶頸。
+>
+> **K8s 層的 PSI 指標**(`KubeletPSI` feature gate,**v1.33** alpha 引入、**v1.36 起 GA 並鎖定為 `true`**,不可再關閉):kubelet 把同一組 `some`/`full` × `avg10`/`avg60`/`avg300`/`total` 數據,同時彙整到**節點、Pod、容器**三個層級,可從 Summary API(`.pods[].containers[].cpu.psi.{some,full}.{avg10,avg60,avg300,total}`)或 `/metrics/cadvisor` 的 Prometheus 指標(如 `container_pressure_cpu_waiting_seconds_total`)取得——細節與排查案例見 [08-helm-debug-observability.md 5.1 節的「PSI:比用量更早的過載訊號」](../../01-kubernetes/08-helm-debug-observability.md#51-指標-metricsmetrics-server-vs-prometheus--grafana)。詳見官方〈[Understand Pressure Stall Information (PSI) Metrics](https://kubernetes.io/docs/reference/instrumentation/understand-psi-metrics/)〉與〈[Kubernetes v1.36: PSI Metrics for Kubernetes Graduates to GA](https://kubernetes.io/blog/2026/05/12/kubernetes-v1-36-psi-metrics-ga/)〉。
 
 ### 4.4 對應到 K8s:你寫的 resources 就是這些檔案
 

@@ -921,6 +921,12 @@ eBPF 的功能與核心版本**強相關**。各功能登場的大致里程碑(�
 >
 > 本節與 CVE 清單均非 Helm 本身,不受影響,故不新增收錄項目,但已同步更新 `docs/01-kubernetes/08-helm-debug-observability.md` 的 Helm 版本現況說明。CVE-2026-74612(CVSS 10.0)仍是本節收錄清單中嚴重度最高的一筆,不受影響。**後續追蹤**:下一輪複查應改以 `github.com/advisories/GHSA-2hw7-vh8c-mm54` 等編號直接查詢,確認公告頁面是否已發布(含第 7 筆是否補發獨立編號),屆時可補上官方公告連結取代目前的 commit 連結。
 
+> **2026-12-07 複查**:以 `git clone --depth=1` 搭配 sparse-checkout 重新下載 [CVEProject/cvelistV5](https://github.com/CVEProject/cvelistV5) 的 `cves/2026/99xxx/`(**999 筆,與基準一致,無新增**)、`cves/2026/100xxx/`(**746 筆,較基準 745 筆新增 1 筆**)、`cves/2026/139xxx/`(**905 筆,較基準 899 筆新增 6 筆**)三個目錄。以 `datePublished` 篩出 2026-12-06 之後新增的項目逐筆核對:`100xxx` 新增的 1 筆為 **CVE-2026-100282**(WDC PSIRT 指派,Western Digital WD Drive Utilities/WD Security Windows 安裝程式的 TOCTOU 競態條件本機權限提升),與 Linux 核心/BPF 無關;`139xxx` 新增的 6 筆為 **CVE-2026-139947 至 139951**(共 5 筆,VulnCheck 指派,分別是 **7-Zip/p7zip** 壓縮格式解析器——Qcow/DMG/VHD/HFS+/PE——的記憶體安全缺陷)與 **CVE-2026-139995**(`GitHub_M` 指派,`react-router` SSR 路由展開造成的未授權 DoS),同樣均與核心/BPF 攻擊面無關。**本輪未發現新的 kernel/bpf CVE**。
+>
+> [Linux 核心 tag 清單](https://github.com/torvalds/linux/tags)與[stable 分支鏡像 tag 清單](https://github.com/gregkh/linux/tags)(以 `git ls-remote --tags` 核對)確認 **v7.3.8**、**v6.18.67**、**v7.2.15** 三分支均無新點版本(mainline 最新 rc 已推進至 `v7.4-rc6`,但 rc 版非穩定發行,不影響既有 CVE 回補結論),故「CVE-2026-99524、CVE-2026-99435 僅 v7.2.15 仍受影響」結論維持不變。[Cilium releases](https://github.com/cilium/cilium/releases)(穩定版仍為 **1.20.5**/**1.19.11**/**1.18.17**;`1.21.0-pre.5` 仍是最新 pre-release)、[bpftrace releases](https://github.com/bpftrace/bpftrace/releases)(仍為 **v0.27.1**)、[Helm releases](https://github.com/helm/helm/releases)(仍為 **v4.3.3**)均確認無新版本。
+>
+> [Karpenter releases](https://github.com/aws/karpenter-provider-aws/releases) 則發布了 **[v1.15.4](https://github.com/aws/karpenter-provider-aws/releases/tag/v1.15.4)**(較基準 v1.15.3 新增一版):修補內容為「僅從 controller 自己建立的 EC2 launch template 啟動節點」([PR #10023](https://github.com/aws/karpenter-provider-aws/pull/10023))——此前 Karpenter 可能重用既有(非自己建立)的 launch template 來啟動節點,修補後每次建立節點改用自建、帶隨機後綴命名的 template(以 template ID + 固定版本號參照,並對 `EC2NodeClass` 驗證 dry-run 一併套用),同時清理離開快取或未被追蹤的 Karpenter template;不需要額外 IAM 權限,但代價是 controller 重啟或升級後 template 會被重新建立。發行頁面未標示 CVE 或資安公告編號,但此修補收斂了「可能啟動自非 controller 管理 template」的攻擊面,已同步更新 `docs/02-eks/README.md` 的 Karpenter 版本說明。CVE-2026-74612(CVSS 10.0)仍是本節收錄清單中嚴重度最高的一筆,不受影響。
+
 ```bash
 # 檢查核心版本
 uname -r
