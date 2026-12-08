@@ -1070,6 +1070,8 @@ eksctl update addon --name kube-proxy --cluster my-first-eks
 
 > **補充:2026-08-21 新功能——自訂設定 (Custom Configuration)**。EKS Capability for Argo CD 現在支援透過標準的 `argocd-cm` ConfigMap 做自訂設定——設定方式與自架 Argo CD 完全相同(AWS 直接把你的設定套用到託管的 Capability),可自訂 Custom Resource 的健康檢查邏輯、Argo CD UI 的橫幅內容,以及調整 Capability 監看/比對受管資源的方式,讓叢集管理者對「Argo CD 如何回報應用程式健康狀態」有更多掌控權。詳見 AWS 官方 [what's new 公告(2026-08-21)](https://aws.amazon.com/about-aws/whats-new/2026/08/amazon-eks-argo-cd-configuration/) 與 [Comparing EKS Capability for Argo CD to self-managed Argo CD](https://docs.aws.amazon.com/eks/latest/userguide/argocd-comparison.html)。
 
+> **補充:2026-11-02 新功能——Application 通知 (Notifications)**。EKS Capability for Argo CD 新增一個託管的 notifications controller,可在 Application 同步成功、同步失敗或健康狀態變化時發送通知,不必再盯著 Argo CD UI。設定方式沿用上游 Argo CD 的模式:在 `argocd-notifications-cm` ConfigMap 定義 service/trigger/template,並在每個 Application 上加 subscribe annotation 指定要訂閱的 trigger 與目的地;但 `argocd-notifications-cm` 必須額外貼上 `eks.amazonaws.com/managed-notifications: "enabled"` 標籤才會被讀取,否則完全不送通知。支援 16 種通知服務(Slack、PagerDuty、Opsgenie、GitHub、Grafana 等),其中 **`awssqs`(Amazon SQS)與 `eventbridge`(Amazon EventBridge)是此 Capability 專屬、上游沒有的服務**,兩者都直接用 Capability 的 IAM 角色認證,不需要在 Secret 存憑證;其他服務的憑證也可改存 AWS Secrets Manager(存 ARN、由 Capability 用該 IAM 角色即時解析),取代寫死在 Kubernetes Secret 裡。上游部分功能(如 `notifiers.yaml`、`email`/`webhook` 等服務類型)在此 Capability 中不受支援或被忽略。詳見官方〈[Send notifications for Argo CD Applications](https://docs.aws.amazon.com/eks/latest/userguide/argocd-notifications.html)〉。
+
 ### 動手練習 8
 
 1. 啟用 Container Insights,到 CloudWatch 看叢集的 CPU/記憶體圖表。
