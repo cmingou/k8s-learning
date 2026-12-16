@@ -1009,6 +1009,38 @@ settings.enableDRA                      # 總開關
 
 與 7.6 節的 `advancedCompute`、7.7 節的 DRA 支援一樣,這是 **EKS Auto Mode** 持續補強「代管節省心力」與「使用者可調性/成本效益」兩端平衡的又一例子——值得在下一輪複查時追蹤其是否轉為正式 GA 功能、支援區域是否擴大。
 
+### 7.9 Auto Mode 新能力:自訂 CoreDNS Corefile(2026-12 新功能)
+
+> **來源**:AWS 官方公告〈[Amazon EKS Auto Mode now supports custom CoreDNS configuration](https://aws.amazon.com/about-aws/whats-new/2026/12/eks-auto-mode-custom-coredns/)〉(2026-12-14)、官方文件〈[Customize the CoreDNS Corefile on EKS Auto Mode nodes](https://docs.aws.amazon.com/eks/latest/userguide/auto-coredns.html)〉
+
+在此之前,**EKS Auto Mode** 節點上的 CoreDNS 其實不是你熟悉的那種「`kube-system` 裡的 Deployment + `coredns` ConfigMap」組合——Auto Mode 節點把 CoreDNS 跑成每台節點上的一個 **`systemd` 服務(`coredns.service`)**,一律套用內建的預設 Corefile,**標準 EKS 慣用的 CoreDNS 自訂流程(改 `kube-system/coredns` ConfigMap)在 Auto Mode 上完全不適用**。這也是為什麼需要客製 DNS 行為(例如把某個網域轉發給地端 DNS 伺服器、調整回應快取 TTL、加內嵌 host 記錄)的團隊,過去在 Auto Mode 上無計可施。
+
+2026-12 新增的這項功能補上這個缺口,但維持 Auto Mode 一貫的宣告式風格:
+
+1. 在 `kube-system` 命名空間建一個 ConfigMap,把完整 Corefile 放進 `data.Corefile` 鍵(**不能**放在 `binaryData`,節點上的 agent 不會讀)。
+2. 在 **NodeClass** 的 `spec.advancedNetworking.coredns.configMapRef.name` 指到這個 ConfigMap 名稱(固定讀 `kube-system`,不必另外寫命名空間)。
+3. 每個使用該 NodeClass 的節點,開機時由節點上的 agent 驗證並套用這份 Corefile;之後修改 ConfigMap **不必換掉節點**,約 30 秒內就能讓執行中的節點生效。
+
+```yaml
+# NodeClass 片段:指向自訂 Corefile 的 ConfigMap
+apiVersion: eks.amazonaws.com/v1
+kind: NodeClass
+metadata:
+  name: custom-dns
+spec:
+  role: MyNodeRole
+  advancedNetworking:
+    coredns:
+      configMapRef:
+        name: coredns-auto   # 此 ConfigMap 須已存在於 kube-system,否則 NodeClass 會卡在 not ready
+```
+
+> **這不是「裝新外掛」,而是「在既有外掛清單裡挑著用」**:Auto Mode 節點的 CoreDNS 版本與編譯進去的外掛集合固定隨 AMI 出廠(目前涵蓋 CoreDNS 1.11~1.14),**不能自行新增外掛或換版本**;`on`、`tls`、`sign`、`geoip`、`file`、`auto`、`root` 等會讀取節點本機檔案或執行指令的外掛,以及 `import` 指令,一律被拒絕。根區塊(`.:53 { … }`)**必須**保留 `kubernetes` 外掛並帶 `kubeconfig /etc/kubernetes/coredns/kubeconfig`,否則驗證失敗。
+>
+> **失敗安全 (fail-safe) 設計**:agent 會先驗證 Corefile 再套用;驗證不過時,節點**維持原本的 Corefile 繼續服務**(不會造成 DNS 中斷),並由 EKS 節點監控代理在該節點貼一個 `Warning` 事件(`reason=NetworkingReady`),可用 `kubectl get events -A --field-selector reason=NetworkingReady,involvedObject.kind=Node` 查詢。
+>
+> **注意**:改動 `configMapRef`(設定、移除、或指到不同 ConfigMap,即使內容相同)都會讓使用該 NodeClass 的**既有節點被標記為 drift 並換掉**;內建的 `default` NodeClass(供 `general-purpose`/`system` 這兩個內建 NodePool 使用)不應編輯,要用這項功能須建立自訂的 NodeClass + NodePool。此功能包含在 Auto Mode 既有計費內、不另外收費,已在所有支援 EKS Auto Mode 的區域上線。
+
 ### 動手練習 7
 
 1. 用 `eksctl create nodegroup` 額外加一個 Spot 機型的 Node Group,觀察 Spot 與 On-Demand 的價差。
@@ -1034,6 +1066,8 @@ eksctl create addon --name amazon-cloudwatch-observability --cluster my-first-ek
 ```
 
 > 成本提醒:**Container Insights 與 Control Plane Logging 都會產生 CloudWatch 費用**(日誌儲存 + 指標)。練習環境可只開最小集合,或練完關掉。
+
+> **補充:2026-12 新功能——叢集生命週期事件送往 Amazon EventBridge**。上面的 Control Plane Logging / Container Insights 都要「主動去查」;EKS 現在也支援**事件驅動**的方式得知叢集狀態變化:叢集的**建立、刪除、更新**(涵蓋 `VersionUpdate`、`VpcConfigUpdate`、`AccessConfigUpdate` 等各種 `updateType`)的開始/成功/失敗/取消,會以 `source: aws.eks` 直接送到 **Amazon EventBridge**(`detail-type` 例如 `EKS Cluster Creation Succeeded`、`EKS Cluster Update Failed`),不必輪詢 `DescribeCluster`/`DescribeUpdate` API。事件的 `detail` 欄位含 `updateType`、`updateId`,版本更新事件另帶 `sourceVersion`/`targetVersion`,失敗事件則附 `errors[].errorCode`;可直接用 EventBridge Rule 比對這些欄位,轉發到 SNS/Slack/Lambda 做告警,取代過去「手動盯 Console」的維運方式。**注意**:EKS 在版本支援到期後自動執行的升級**不會**送出這組 `EKS Cluster Update` 事件(那屬於另一組 Managed update events)。此功能不另外收費,已在所有商業 AWS 區域與 GovCloud (US) 的 EKS 可用區域上線。詳見 AWS 官方 [what's new 公告(2026-12-14)](https://aws.amazon.com/about-aws/whats-new/2026/12/amazon-eks-event-notifications-eventbridge/) 與使用者指南〈[Cluster lifecycle events](https://docs.aws.amazon.com/eks/latest/userguide/eks-events-cluster-lifecycle.html)〉。
 
 ### 8.2 升級策略 (Upgrade Strategy)
 
