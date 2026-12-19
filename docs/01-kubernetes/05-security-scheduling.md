@@ -333,17 +333,19 @@ kubectl describe pod my-pod | grep -A5 "Requests:"
 
 > **版本補充:v1.37 把 In-Place Resize 擴大到原生 sidecar(restartable init container)**。1.35 GA 的範圍只涵蓋一般主容器;**`InPlacePodVerticalScalingInitContainers` 已於 v1.37 GA**,現在 `restartPolicy: Always` 的原生 sidecar(見 `06-pod-lifecycle.md` 第 7 節)也能就地調整資源——但 **ephemeral container 仍然不支援**resize;非 restartable 的一般 init 容器則**可以**在執行中被 resize,只是其 `resizePolicy` 不能設為 `RestartContainer`——官方文件現行版本明確寫著「Ephemeral containers cannot be resized. Sidecar containers can be resized. Non-restartable init containers can be resized while they are running; their `resizePolicy` cannot be set to `RestartContainer`.」(先前版本筆記誤把「不支援」同時套用到非 restartable init 容器上,已更正)。v1.37 同時新增 **`InPlacePodVerticalScalingSchedulerPreemption`(Alpha)** 功能閘門:過去節點資源不夠時,resize 請求只能卡在 `PodResizePending`(`reason: Deferred`);這個新閘門讓排程器能主動搶佔低優先權的 Pod 去騰出空間,讓高優先權工作負載的 resize 請求可以成功套用。詳見 [Resize CPU and Memory Resources assigned to Containers](https://kubernetes.io/docs/tasks/configure-pod-container/resize-container-resources/) 與 [Kubernetes v1.37: Garhwal](https://kubernetes.io/blog/2026/08/26/kubernetes-v1-37-release/)。
 
-### 7.1.1 進階:Pod 層級資源的就地垂直擴縮(K8s 1.36 Beta)
+### 7.1.1 進階:Pod 層級資源的就地垂直擴縮(K8s v1.38 Stable/GA)
 
 上面談的 In-Place Resize,改的都是**單一容器**的 `resources`。K8s 另外還有一條平行的演進路線,管的是**整個 Pod**的資源:
 
-> **版本時間軸**:Pod-Level Resources(在 `spec.resources` 這個 **Pod 層級**聚合欄位,設一個 Pod 整體共用的 CPU/記憶體預算)於 **v1.34 進入 Beta**;容器層級的 In-Place Resize 於 **v1.35 GA**(就是上面 7.1 講的內容)。v1.36 把兩條線接起來,推出 **In-Place Vertical Scaling for Pod-Level Resources**,讓這個 Pod 層級的聚合資源預算也能**就地調整**,本身晉升至 **Beta**(feature gate `InPlacePodLevelResourcesVerticalScaling`,**預設啟用**)。詳見官方部落格 [Kubernetes v1.36: In-Place Vertical Scaling for Pod-Level Resources (Beta)](https://kubernetes.io/blog/2026/04/30/kubernetes-v1-36-inplace-pod-level-resources-beta/)。
+> **版本時間軸**:Pod-Level Resources(在 `spec.resources` 這個 **Pod 層級**聚合欄位,設一個 Pod 整體共用的 CPU/記憶體預算,[KEP-2837](https://www.kubernetes.dev/resources/keps/2837/))於 v1.32 Alpha、**v1.34 進入 Beta**;容器層級的 In-Place Resize 於 **v1.35 GA**(就是上面 7.1 講的內容)。v1.36 把兩條線接起來,推出 **In-Place Vertical Scaling for Pod-Level Resources**([KEP-5419](https://www.kubernetes.dev/resources/keps/5419/)),讓這個 Pod 層級的聚合資源預算也能**就地調整**,本身晉升至 Beta(feature gate `InPlacePodLevelResourcesVerticalScaling`,預設啟用)。**兩者已於 v1.38 雙雙畢業成 Stable/GA,且在 Linux 節點上預設啟用**:官方部落格明確寫著「Both Pod-level resources and in-place Pod-level resize graduate to Stable in Kubernetes v1.38 and are enabled by default on Linux nodes.」詳見 [Kubernetes v1.36: In-Place Vertical Scaling for Pod-Level Resources (Beta)](https://kubernetes.io/blog/2026/04/30/kubernetes-v1-36-inplace-pod-level-resources-beta/) 與 [Kubernetes v1.38: The Lotus of the Heart](https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/)。
+>
+> ⚠️ **升級前注意(v1.38 release note 原文提醒)**:若工作負載依賴 swap(cgroup v2 節點、`swapBehavior: LimitedSwap`),當 Pod 層級的記憶體 request 等於 limit 時,該 Pod 現在**不會再配置 swap**——升級前請先盤點相關工作負載。
 
 **跟 7.1 的差異**:7.1 的 `resizePolicy` / `--subresource=resize` 都是**對著單一容器**的 `spec.containers[].resources` 修改;這裡改的是寫在 **Pod 層級**的 `spec.resources`——多個容器(尤其是有 sidecar 的 Pod)共用同一份**聚合資源預算**,而不是各自宣告一份。沒有另外設定自己 `resources` 的容器,會依這個 Pod 層級預算自動算出有效上限。要不要重啟容器套用變更,一樣是看**各容器自己的** `resizePolicy`。
 
 ```yaml
 spec:
-  resources:                       # Pod 層級的聚合資源預算(v1.34 Beta 引入)
+  resources:                       # Pod 層級的聚合資源預算(v1.34 Beta 引入,v1.38 GA)
     limits:
       cpu: "2"
       memory: "4Gi"
@@ -361,14 +363,14 @@ spec:
 ```
 
 ```bash
-# 就地調整 Pod 層級的聚合資源預算(v1.36 Beta,走同一個 resize subresource)
+# 就地調整 Pod 層級的聚合資源預算(v1.36 Beta、v1.38 GA,走同一個 resize subresource)
 kubectl patch pod shared-pool-app --subresource resize --patch \
   '{"spec":{"resources":{"limits":{"cpu":"4"}}}}'
 ```
 
-> ⚠️ **這仍是 Beta,不是 GA**:跟 7.1 的容器層級 In-Place Resize(已 GA)不同,Pod 層級這條路線目前只到 Beta,API 與行為未來仍可能調整;正式環境採用前務必查官方文件確認當前狀態。
+> ✅ **已於 v1.38 晉升為 Stable/GA**:跟 7.1 的容器層級 In-Place Resize 一樣,Pod 層級這條路線現在也已 GA、在 Linux 節點上預設啟用,API 與行為不再屬於實驗階段(但仍適用上方「swap 相關行為變動」的升級前提醒)。
 
-📖 **官方文件**:[Kubernetes v1.36: In-Place Vertical Scaling for Pod-Level Resources (Beta)](https://kubernetes.io/blog/2026/04/30/kubernetes-v1-36-inplace-pod-level-resources-beta/)
+📖 **官方文件**:[Kubernetes v1.36: In-Place Vertical Scaling for Pod-Level Resources (Beta)](https://kubernetes.io/blog/2026/04/30/kubernetes-v1-36-inplace-pod-level-resources-beta/)、[Kubernetes v1.38: The Lotus of the Heart](https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/)
 
 > **另一條相關但不同的演進路線:Pod-Level Resource Managers(v1.36 Alpha → v1.37 Beta)**。這跟上面「就地調整 Pod 層級聚合資源預算」是兩件事——上面講的是**改資源數值**(resize);這裡講的是 **kubelet 的資源管理器(Topology / CPU / Memory Manager)在節點內做放置決策時,要不要改看 Pod 層級的聚合 `spec.resources`,而非只看每個容器各自的 `resources`**。啟用後(feature gate `PodLevelResourceManagers`,**v1.37 仍預設關閉**,需叢集管理員在相關元件上手動開啟),主容器可以拿到 NUMA 對齊的獨占核心,sidecar 則共用同一個 Pod 專屬的核心池,不必再各自向 CPU/Memory Manager 要求獨立配額;PodResources gRPC API 也新增了 Pod 層級欄位(如聚合的 `cpu_ids`、`memory`),讓監控工具不會重複計算容器配額。此功能僅支援 Linux 節點,且要求 CPU Manager 設為 `static` 政策、Memory Manager 設為 `Static` 政策,不支援 BestEffort 的 Memory Manager 行為。詳見官方文件〈[Pod-level resource managers](https://kubernetes.io/docs/reference/node/pod-level-resource-managers/)〉與部落格〈[Kubernetes v1.37: Pod-Level Resource Managers graduated to Beta](https://kubernetes.io/blog/2026/09/15/kubernetes-v1-37-pod-level-resource-managers-beta/)〉。
 
@@ -591,7 +593,7 @@ spec:
 
 > **版本補充:多 Pod 協同訓練還需要「要嘛全排、要嘛不排」——Gang Scheduling 於 v1.37 進入 Beta**。DRA 解決的是「單一 Pod 該分配到哪些裝置」,但分散式 AI/ML 訓練(例如多 Pod 協同的訓練任務)常有另一種排程需求:這一整組 Pod 必須**同時**被排上,否則只排上一部分、其餘卡著等資源,會讓已佔用的裝置閒置浪費,甚至讓多個訓練任務互相卡死。**Gang Scheduling**([KEP-4671](https://github.com/kubernetes/enhancements/blob/master/keps/sig-scheduling/4671-gang-scheduling/README.md))透過新的 `Workload` 與 `PodGroup` 物件(API group `scheduling.k8s.io`,**v1.37 起晉升為 `v1beta1`**)把一群 Pod 標記為同一組,並用 `minCount` 定義最少要湊齊幾個 Pod 才放行——排程器會讓整組 Pod 一起卡在排程/綁定流程的同一階段,湊不齊時整組**釋放**已保留的資源還給叢集,而不是佔著卡死。v1.37 同時讓搶佔 (Preemption) 邏輯改以整個 PodGroup 為單位評估(Workload-Aware Preemption),兩者共用同一個功能閘門 **`GenericWorkload`**。**注意**:v1.35 alpha 期間的 `v1alpha2` API 於 v1.37 已不再支援,升級前需先刪除舊版 manifest。此功能仍是 Beta,與上面的 DRA 一樣屬於大型 GPU/AI 訓練叢集才會碰到的進階主題。詳見官方部落格〈[Kubernetes v1.37: Advancing Workload-Aware Scheduling](https://kubernetes.io/blog/2026/09/08/kubernetes-v1-37-advancing-workload-aware-scheduling/)〉與 [KEP-4671 原始文件](https://github.com/kubernetes/enhancements/blob/master/keps/sig-scheduling/4671-gang-scheduling/README.md)。
 >
-> 同一篇部落格還同時帶出一個**新的 Alpha** API 續作——**[KEP-6012:CompositePodGroup](https://github.com/kubernetes/enhancements/tree/master/keps/sig-scheduling/6012-composite-podgroup-api)**(功能閘門 `CompositePodGroup`,v1.37 Alpha、預設關閉)。上面的 `PodGroup` 只能表達「一整群 Pod」這種**扁平**結構,但像 JobSet、LeaderWorkerSet 這類複雜工作負載,常有 driver 群組 + 多個 worker 群組、且各群組有各自的拓撲/排程需求,同時又要整體協調的**階層式**需求。`CompositePodGroup` 讓你把工作負載描述成一棵樹:根節點與中繼節點是 `CompositePodGroup`(可設 `minGroupCount` 這種群組層級的最少湊齊數),葉節點才是既有的 `PodGroup`(裝實際的 Pod);kube-scheduler 由上而下遞迴套用這些巢狀的 gang scheduling / workload-aware preemption / 拓撲限制條件。Alpha 階段排程器**不支援回溯 (backtracking)**,現階段仍是實驗性質,細節與 API 定義以 KEP 原始文件為準。
+> 同一篇部落格還同時帶出一個 API 續作——**[KEP-6012:CompositePodGroup](https://github.com/kubernetes/enhancements/tree/master/keps/sig-scheduling/6012-composite-podgroup-api)**(功能閘門 `CompositePodGroup`,v1.37 Alpha、**v1.38 已晉升為 Beta**,仍屬 opt-in)。上面的 `PodGroup` 只能表達「一整群 Pod」這種**扁平**結構,但像 JobSet、LeaderWorkerSet 這類複雜工作負載,常有 driver 群組 + 多個 worker 群組、且各群組有各自的拓撲/排程需求,同時又要整體協調的**階層式**需求。`CompositePodGroup` 讓你把工作負載描述成一棵樹:根節點與中繼節點是 `CompositePodGroup`(可設 `minGroupCount` 這種群組層級的最少湊齊數),葉節點才是既有的 `PodGroup`(裝實際的 Pod);kube-scheduler 由上而下遞迴套用這些巢狀的 gang scheduling / workload-aware preemption / 拓撲限制條件。依官方部落格〈[Kubernetes v1.38: Workload-Aware Scheduling Core Is Now Beta](https://kubernetes.io/blog/2026/12/17/kubernetes-v1-38-workload-aware-scheduling/)〉,v1.38 同批連同拓撲感知排程、可重用的排程 API、Job 整合也一起晉升 Beta,但 Alpha 階段排程器**不支援回溯 (backtracking)** 的限制是否已在 Beta 解除,仍以 KEP 原始文件與當下 release note 為準。
 
 ### Affinity 與 Taint/Toleration 對照
 
