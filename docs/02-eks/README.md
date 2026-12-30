@@ -435,7 +435,7 @@ sequenceDiagram
 | 是否需要 OIDC | 需要(每叢集一個) | 不需要 |
 | 信任政策複雜度 | 較複雜(綁 OIDC + SA,且每叢集要改) | 較簡單(統一信任 `pods.eks.amazonaws.com`) |
 | 跨叢集重用角色 | 不易(信任政策長度上限;AWS 已於 2026-05 把單一角色信任政策上限從 4,096 字元提高到 8,192 字元,故可容納的信任關係數量約可提高一倍,但仍有實質上限) | 容易,免改信任政策 |
-| 支援環境 | EKS、EKS Anywhere、self-managed K8s on EC2、ROSA | **僅限 Amazon EKS**(且僅 Linux EC2 節點,Fargate 與 Windows 節點不支援) |
+| 支援環境 | **官方文件僅涵蓋 Amazon EKS**(AWS Outposts 上的 local cluster 除外);EKS Anywhere、self-managed K8s on EC2 可自建 OIDC provider 達成類似效果,但屬社群 DIY 做法,非官方文件列出的支援範圍;未見官方文件將 ROSA 列為 IRSA 支援環境 | **僅限 Amazon EKS**(且僅 Linux EC2 節點,Fargate 與 Windows 節點不支援) |
 | ABAC(依 tag 控權限) | 不支援 | 支援(內建 session tag:叢集名稱、namespace、SA) |
 | 推出時間 | 2019 年,生態成熟 | 2023 年底推出,**官方目前建議優先使用** |
 
